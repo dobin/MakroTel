@@ -4,6 +4,7 @@ MakroTel is a Python application and UI framework inspired by the French Minitel
 * page-and-component interface
 * optimized redraws
 * simple animations designed for a slow connection. 
+* dynamic 40 and 80 character wide screen support
 It can connect to a Minitel terminal or run locally for development.
 
 The app includes:
@@ -17,26 +18,40 @@ Its components can also be used to build other Minitel-style interfaces and BBS 
 
 ## Install
 
-Use Python 3 and install the dependencies from the repository root:
+Use Linux and Python 3 and install the dependencies from the repository root:
 
-```powershell
+```sh
 python -m pip install -r requirements.txt
 ```
 
 For local curses mode on Windows, install `windows-curses` as well:
 
-```powershell
+```sh
 python -m pip install windows-curses
 ```
 
 ## Usage
 
-- **Linux local tester:** run `python makrotel-linux.py` in a terminal. This uses curses to test the application locally without a Minitel device.
-- **Minitel terminal:** connect the terminal (or compatible serial adapter) and run `python makrotel.py`. The default serial device is `/dev/ttyUSB0`; pass another device path as the first argument, for example `python makrotel.py /dev/ttyUSB1`.
+The overview page lists the available features. Use the displayed keys to open a page; RSS readers require network access. 
 
-The overview page lists the available features. Use the displayed keys to open a page; RSS readers require network access. The application redraws only changed screen cells to reduce traffic over the Minitel connection.
+### Linux
+
+run
+```sh
+python makrotel-linux.py`
+```
+
+in a terminal. This uses curses to test the application locally without a Minitel device.
 
 
+### Minitel terminal
 
+connect the terminal (or compatible serial adapter) and run
+```sh
+python makrotel.py`
+```
 
+The default serial device is `/dev/ttyUSB0`; pass another device path as the first argument, for example `python makrotel.py /dev/ttyUSB1`.
+
+Tested with Minitel 1B RTIC 9 NFZ 330 via RS323 UART USB to DIN 5 cable.  
 
