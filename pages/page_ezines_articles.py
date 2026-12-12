@@ -7,6 +7,7 @@ from components.component_label import ComponentLabel
 from components.component_pageable_textarea import ComponentTextAreaPageable
 from components.sequence import Sequence
 from config import HEIGHT
+from constants.keys import KEY_ENTER, CTRL_6, CTRL_ASCII_6
 from mylogger import myLogger
 from utils import get_selection_key, parse_selection_key
 
@@ -18,6 +19,42 @@ class ArticleEntry:
         self.article_num: int = article_num
         self.metadata: dict = metadata
         self.txt_path: str = txt_path
+
+
+def load_articles(issue_path: str) -> List[ArticleEntry]:
+    """Load all articles (json metadata + txt) found in an issue directory"""
+    articles: List[ArticleEntry] = []
+    if not issue_path:
+        return articles
+
+    try:
+        if not os.path.exists(issue_path):
+            myLogger.log(f"Issue directory not found: {issue_path}")
+            return articles
+
+        json_files = [f for f in os.listdir(issue_path) if f.endswith('.json')]
+        json_files.sort(key=lambda x: int(x.split('.')[0]) if x.split('.')[0].isdigit() else 999)
+
+        article_id = 0
+        for json_file in json_files:
+            json_path = os.path.join(issue_path, json_file)
+            txt_path = os.path.join(issue_path, json_file.replace('.json', '.txt'))
+
+            if os.path.exists(txt_path):
+                try:
+                    with open(json_path, 'r', encoding='utf-8') as f:
+                        metadata = json.load(f)
+
+                    article_num = int(json_file.split('.')[0]) if json_file.split('.')[0].isdigit() else article_id
+                    articles.append(ArticleEntry(article_id, article_num, metadata, txt_path))
+                    article_id += 1
+                except Exception as e:
+                    myLogger.log(f"Error loading article {json_path}: {str(e)}")
+
+    except Exception as e:
+        myLogger.log(f"Error loading articles: {str(e)}")
+
+    return articles
 
 
 class PageEzinesArticles(Page):
@@ -59,7 +96,8 @@ class PageEzinesArticles(Page):
             self.framebuffer.width,
             HEIGHT - 2,
             "",
-            entries_per_page=self.articles_per_page
+            entries_per_page=self.articles_per_page,
+            info_text="←→ [enter] [sommaire]"
         )
         
         self.components.append(self.c_title)
@@ -78,9 +116,15 @@ class PageEzinesArticles(Page):
             self.issue_path = pageInput.get("issue_path", "")
             self.release_date = pageInput.get("release_date", "")
             self.editor = pageInput.get("editor", "")
+            start_index = pageInput.get("start_index", 0)
+        else:
+            start_index = None
         
         self._load_articles()
         self._update_screen()
+        if start_index is not None:
+            self.textarea_articles.set_current_page(start_index)
+            self.textarea_articles._update_current_page_display()
     
     def KeyPressed(self, keys: Sequence):
         """Handle key presses"""
@@ -97,16 +141,57 @@ class PageEzinesArticles(Page):
             self._update_screen()
             return
         
+        # ENTER opens the full article, SOMMAIRE shows the AI summary
+        if keys.egale(KEY_ENTER):
+            self._read_article()
+            return
+        if keys.egale(Sequence(CTRL_6)) or keys.egale(Sequence(CTRL_ASCII_6)):
+            self._show_detail()
+            return
+        
         # Let parent handle other keys (page navigation, back navigation)
         super().KeyPressed(keys)
+    
+    def _current_article(self):
+        idx = self.textarea_articles.get_current_page()
+        if 0 <= idx < len(self.articles):
+            return self.articles[idx]
+        return None
+    
+    def _read_article(self):
+        """Open the current article in Page80Read"""
+        article = self._current_article()
+        if article is None:
+            return
+        try:
+            with open(article.txt_path, 'r', encoding='utf-8') as f:
+                content = f.read()
+        except Exception as e:
+            myLogger.log(f"Error reading article {article.txt_path}: {str(e)}")
+            return
+        
+        pageReadInput = {
+            "id": article.id,
+            "title": article.metadata.get('title', 'Unknown'),
+            "content": content,
+        }
+        if self.pageManager is not None:
+            self.pageManager.set_current_page("80Read", pageReadInput)
+    
+    def _show_detail(self):
+        """Show the AI summary of the current article"""
+        article = self._current_article()
+        if article is not None:
+            self._open_detail(article)
     
     def _select_article(self, rel_id: int):
         """Select an article and navigate to detail page"""
         abs_id = self.textarea_articles.rel_page_offset_to_abs_id(rel_id, len(self.articles))
         if abs_id == -1:
             return
-        
-        article = self.articles[abs_id]
+        self._open_detail(self.articles[abs_id])
+    
+    def _open_detail(self, article: ArticleEntry):
         myLogger.log(f"Selected article: {article.metadata.get('title', 'Unknown')}")
         
         # Navigate to article detail page
@@ -126,42 +211,7 @@ class PageEzinesArticles(Page):
     
     def _load_articles(self):
         """Load articles for the current issue"""
-        self.articles = []
-        if not self.issue_path:
-            return
-        
-        try:
-            if not os.path.exists(self.issue_path):
-                myLogger.log(f"Issue directory not found: {self.issue_path}")
-                return
-            
-            # Find all .json files in the issue directory
-            json_files = [f for f in os.listdir(self.issue_path) if f.endswith('.json')]
-            
-            # Sort by numeric prefix
-            json_files.sort(key=lambda x: int(x.split('.')[0]) if x.split('.')[0].isdigit() else 999)
-            
-            article_id = 0
-            for json_file in json_files:
-                json_path = os.path.join(self.issue_path, json_file)
-                # Derive .txt filename
-                txt_file = json_file.replace('.json', '.txt')
-                txt_path = os.path.join(self.issue_path, txt_file)
-                
-                if os.path.exists(txt_path):
-                    try:
-                        with open(json_path, 'r', encoding='utf-8') as f:
-                            metadata = json.load(f)
-                        
-                        article_num = int(json_file.split('.')[0]) if json_file.split('.')[0].isdigit() else article_id
-                        article = ArticleEntry(article_id, article_num, metadata, txt_path)
-                        self.articles.append(article)
-                        article_id += 1
-                    except Exception as e:
-                        myLogger.log(f"Error loading article {json_path}: {str(e)}")
-        
-        except Exception as e:
-            myLogger.log(f"Error loading articles: {str(e)}")
+        self.articles = load_articles(self.issue_path)
     
     def _update_screen(self):
         """Update screen with articles list"""

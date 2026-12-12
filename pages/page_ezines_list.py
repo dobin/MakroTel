@@ -50,7 +50,8 @@ class PageEzinesList(Page):
             self.framebuffer.width,
             HEIGHT - 2,
             "",
-            entries_per_page=self.zines_per_page
+            entries_per_page=self.zines_per_page,
+            info_text="←→ [nr]"
         )
         
         self.components.append(self.c_title)

@@ -56,7 +56,8 @@ class PageEzinesIssues(Page):
             self.framebuffer.width,
             HEIGHT - 2,
             "",
-            entries_per_page=self.issues_per_page
+            entries_per_page=self.issues_per_page,
+            info_text="←→ [nr]"
         )
         
         self.components.append(self.c_title)
@@ -114,7 +115,7 @@ class PageEzinesIssues(Page):
             "editor": issue.editor
         }
         if self.pageManager is not None:
-            self.pageManager.set_current_page("EzinesArticles", pageInput)
+            self.pageManager.set_current_page("EzinesArticlesList", pageInput)
     
     def _load_issues(self):
         """Load issues for the current zine"""

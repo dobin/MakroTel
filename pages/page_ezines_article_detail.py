@@ -6,6 +6,7 @@ from components.component_label import ComponentLabel
 from components.component_textarea import ComponentTextArea
 from components.sequence import Sequence
 from config import HEIGHT
+from constants.keys import KEY_ENTER
 from mylogger import myLogger
 
 
@@ -41,12 +42,22 @@ class PageEzinesArticleDetail(Page):
             0,
             2,
             self.framebuffer.width,
-            HEIGHT - 2,
+            HEIGHT - 3,
             ""
+        )
+        
+        self.c_hint = ComponentLabel(
+            framebuffer,
+            0,
+            HEIGHT - 1,
+            self.framebuffer.width,
+            "[enter] read",
+            center=True
         )
         
         self.components.append(self.c_title)
         self.components.append(self.textarea_detail)
+        self.components.append(self.c_hint)
     
     def Initial(self):
         """Initialize the article detail view"""
@@ -67,8 +78,8 @@ class PageEzinesArticleDetail(Page):
     
     def KeyPressed(self, keys: Sequence):
         """Handle key presses"""
-        # Space key opens the article for reading
-        if keys.egale(Sequence([ord(' ')])):
+        # ENTER opens the article for reading
+        if keys.egale(KEY_ENTER):
             self._read_article()
             return
         
@@ -116,7 +127,6 @@ class PageEzinesArticleDetail(Page):
             lines.append("")
         
         lines.append("")
-        lines.append("Press SPACE to read the article")
         
         content = "\n".join(lines)
         self.textarea_detail.set_text(content)

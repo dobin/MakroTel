@@ -25,6 +25,7 @@ from pages.page_filebrowser import PageFileBrowser
 from pages.page_ezines_list import PageEzinesList
 from pages.page_ezines_issues import PageEzinesIssues
 from pages.page_ezines_articles import PageEzinesArticles
+from pages.page_ezines_articles_list import PageEzinesArticlesList
 from pages.page_ezines_article_detail import PageEzinesArticleDetail
 
 
@@ -89,6 +90,7 @@ def main():
     pageEzinesList: Page = PageEzinesList(framebuffer, "EzinesList")
     pageEzinesIssues: Page = PageEzinesIssues(framebuffer, "EzinesIssues")
     pageEzinesArticles: Page = PageEzinesArticles(framebuffer, "EzinesArticles")
+    pageEzinesArticlesList: Page = PageEzinesArticlesList(framebuffer, "EzinesArticlesList")
     pageEzinesArticleDetail: Page = PageEzinesArticleDetail(framebuffer, "EzinesArticleDetail")
 
     #pageZinesList: Page = PageZinesList(framebuffer, "ZinesList", dir="data/zines")
@@ -107,6 +109,7 @@ def main():
     engine.pageManager.add_page(pageEzinesList)
     engine.pageManager.add_page(pageEzinesIssues)
     engine.pageManager.add_page(pageEzinesArticles)
+    engine.pageManager.add_page(pageEzinesArticlesList)
     engine.pageManager.add_page(pageEzinesArticleDetail)
     engine.pageManager.add_page(pageRss0day)
     engine.pageManager.add_page(pageRssTalk)

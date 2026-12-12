@@ -25,7 +25,7 @@ class ComponentTextAreaPageable(ComponentTextArea):
     """
     
     def __init__(self, framebuffer, x, y, width, height, text='', color=None, 
-                 entries_per_page=6, info_text="←→ to navigate"):
+                 entries_per_page=6, info_text="←→"):
         """Initialize the pageable textarea component.
         
         Args:
@@ -138,7 +138,7 @@ class ComponentTextAreaPageable(ComponentTextArea):
         
     def _update_page_info(self):
         """Update the info label with current pagination information"""
-        page_info = f"Page {self.page_current_page + 1}/{self.page_total_pages} ({self.info_text})"
+        page_info = f"{self.page_current_page + 1}/{self.page_total_pages} {self.info_text}"
         self.info_label.set_text(page_info)
         
     def set_on_page_change_callback(self, callback):

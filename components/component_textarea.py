@@ -171,7 +171,7 @@ class ComponentTextArea(Component):
             # Display page indicator on the last line if there are multiple pages
             if self.total_pages > 1:
                 indicator_line = self.height - 1
-                page_indicator = f"Page {self.current_page + 1}/{self.total_pages}"
+                page_indicator = f"{self.current_page + 1}/{self.total_pages}"
                 
                 # Center the page indicator
                 indicator_x = max(0, (self.width - len(page_indicator)) // 2)
