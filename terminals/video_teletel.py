@@ -123,8 +123,8 @@ class VideoTeletel(VideoTerminal):
                     self.terminal.send([LF]*row)
                 else:
                     # Long movement up or down
-                    direction = { True: 'B', False: 'A'}
-                    self.terminal.send([CSI, str(row), direction[row < 0]])
+                    direction = { True: 'A', False: 'B'}
+                    self.terminal.send([CSI, str(abs(row)), direction[row < 0]])
 
             if column != 0:
                 if column >= -4 and column <= -1:
@@ -135,8 +135,8 @@ class VideoTeletel(VideoTerminal):
                     self.terminal.send([TAB]*column)
                 else:
                     # Long movement left or right
-                    direction = { True: 'C', False: 'D'}
-                    self.terminal.send([CSI, str(column), direction[column < 0]])
+                    direction = { True: 'D', False: 'C'}
+                    self.terminal.send([CSI, str(abs(column)), direction[column < 0]])
 
     def size(self, width = 1, height = 1):
         """Defines the size of the next characters

@@ -11,7 +11,8 @@ from queue import Queue, Empty # Character queues for sending/receiving
 import copy
 import time
 
-from framebuffer import FrameBuffer, INIT_CHAR, Cell
+from dataclasses import dataclass
+from framebuffer import FrameBuffer, INIT_CHAR, Cell, BufferCharacter, CharacterAttributes
 from constants.keys import MINITEL_COLOR
 from mylogger import myLogger
 from terminals.terminal import Terminal
@@ -28,6 +29,29 @@ from terminals.minitel_constants import *
 from terminals.minitel_model import *
 from terminals.video_teletel import *
 from terminals.video_telematic import *
+
+
+# Position (3 bytes) + CAN (1 byte) only pays off for longer blank tails
+MIN_CLEAR_RUN = 4
+
+# Videotex line-drawing glyphs (constants.keys) are not available in 80-column
+# ASCII mode, where they would show up as { | } ~
+TELEMATIC_LINE_CHARS = {'\x7B': '|', '\x7C': '|', '\x7D': '|', '\x7E': '-'}
+
+# Sequence conversion tables per video mode
+SEQUENCE_STANDARDS = {
+    MinitelVideoMode.VIDEOTEX: 'VIDEOTEX',
+    MinitelVideoMode.MIXED: 'MIXTE',
+    MinitelVideoMode.TELEMATIC: 'TELEINFORMATIQUE',
+}
+
+
+@dataclass
+class ClearLine:
+    """Erase from column x to the end of row y; cells are the changed cells it covers."""
+    x: int
+    y: int
+    cells: list
 
 
 class Minitel(Terminal):
@@ -135,6 +159,7 @@ class Minitel(Terminal):
         self.video_teletel = VideoTeletel(self)
         self.video_telematic = VideoTelematic(self)
         self.video = self.video_teletel
+        self._reset_tx_state()
 
         # Initializes a flag to stop the threads
         # (threads share the same variables as the main code)
@@ -178,238 +203,148 @@ class Minitel(Terminal):
             return None
 
 
-    # Claude 4.5 generated
-    def _optimize_clear_sequences(self, changed_cells):
-        """Optimize changed cells by detecting sequences that can use clear() operations.
-        
-        This method analyzes changed cells to find consecutive sequences on the same row
-        where cells are being cleared (set to INIT_CHAR or space with default attributes).
-        If 3 or more consecutive cells are being cleared, it replaces them with a clear operation.
-        
-        Args:
-            changed_cells: List of Cell objects that have changed
-            
-        Returns:
-            List of Cell objects and clear operation dicts
+    # ---- Rendering: framebuffer diff -> terminal commands ----------------
+
+    def _reset_tx_state(self):
+        """Forget the cursor position and assume default attributes on the
+        Minitel (true after init, mode switch and power-on)."""
+        self._tx_attr = CharacterAttributes()
+        self._cursor: tuple[int, int] | None = None
+
+
+    @staticmethod
+    def _is_blank(char: BufferCharacter) -> bool:
+        """True if the character looks like erased screen (default attributes)."""
+        a = char.attr
+        return (char.char in (INIT_CHAR, ' ') and
+                a.char_color == MINITEL_COLOR.WHITE and
+                a.background_color == MINITEL_COLOR.BLACK and
+                not (a.underline or a.blinking or a.inverted))
+
+
+    def _collect_changes(self):
+        """Snapshot the changed cells under the lock.
+
+        Returns (changes, blank_from) where blank_from[y] is the first column
+        from which every cell of row y is blank in the target buffer.
         """
-        if not changed_cells:
-            return []
-        
-        # Sort cells by row, then column
-        sorted_cells = sorted(changed_cells, key=lambda c: (c.y, c.x))
-        
-        optimized = []
-        i = 0
-        
-        while i < len(sorted_cells):
-            cell = sorted_cells[i]
-            
-            # Check if this cell is a "clear" cell (INIT_CHAR or space with default attrs)
-            is_clear_cell = (
-                (cell.b_char.char == INIT_CHAR or cell.b_char.char == ' ') and
-                cell.b_char.attr.char_color == MINITEL_COLOR.WHITE and
-                cell.b_char.attr.background_color == MINITEL_COLOR.BLACK and
-                not cell.b_char.attr.underline and
-                not cell.b_char.attr.blinking and
-                not cell.b_char.attr.inverted
-            )
-            
-            if is_clear_cell:
-                # Look ahead to find consecutive clear cells on the same row
-                clear_sequence = [cell]
-                j = i + 1
-                
-                while j < len(sorted_cells):
-                    next_cell = sorted_cells[j]
-                    
-                    # Check if next cell is on same row and consecutive column
-                    if (next_cell.y == cell.y and 
-                        next_cell.x == clear_sequence[-1].x + 1):
-                        
-                        # Check if it's also a clear cell
-                        is_next_clear = (
-                            (next_cell.b_char.char == INIT_CHAR or next_cell.b_char.char == ' ') and
-                            next_cell.b_char.attr.char_color == MINITEL_COLOR.WHITE and
-                            next_cell.b_char.attr.background_color == MINITEL_COLOR.BLACK and
-                            not next_cell.b_char.attr.underline and
-                            not next_cell.b_char.attr.blinking and
-                            not next_cell.b_char.attr.inverted
-                        )
-                        
-                        if is_next_clear:
-                            clear_sequence.append(next_cell)
-                            j += 1
-                        else:
-                            break
-                    else:
-                        break
-                
-                # If we have 3 or more consecutive clear cells, use clear operation
-                if len(clear_sequence) >= 3:
-                    # Use 'endline' clear - position at start and clear to end of line
-                    optimized.append({
-                        'type': 'clear',
-                        'scope': 'endline',
-                        'x': clear_sequence[0].x,
-                        'y': clear_sequence[0].y,
-                        'cells': clear_sequence,
-                        'count': len(clear_sequence),
-                        'saved': len(clear_sequence) - 1  # chars saved by using clear
-                    })
-                    i = j  # Skip all cells in the sequence
-                else:
-                    # Not enough cells to optimize, add them individually
-                    for c in clear_sequence:
-                        optimized.append(c)
-                    i = j
+        changes: list[Cell] = []
+        blank_from: list[int] = []
+        width = self.framebuffer.width
+        with self.framebuffer.screen_lock:
+            for row in self.framebuffer.screen:
+                start = width
+                while start > 0 and self._is_blank(row[start - 1].b_char):
+                    start -= 1
+                blank_from.append(start)
+                changes.extend(c.copy() for c in row[:width] if c.a_char != c.b_char)
+        return changes, blank_from
+
+
+    def _plan_operations(self, changes, blank_from):
+        """Turn changed cells into a list of Cell / ClearLine operations.
+
+        A clear-to-end-of-line is only used when everything right of the
+        cleared cells is blank in the target buffer, since CAN erases the
+        whole rest of the line.
+        """
+        rows: dict[int, list[Cell]] = {}
+        for cell in sorted(changes, key=lambda c: (c.y, c.x)):
+            rows.setdefault(cell.y, []).append(cell)
+
+        ops: list = []
+        for y, cells in rows.items():
+            tail = [c for c in cells if c.x >= blank_from[y]]
+            if len(tail) >= MIN_CLEAR_RUN:
+                ops.extend(c for c in cells if c.x < blank_from[y])
+                ops.append(ClearLine(tail[0].x, y, tail))
             else:
-                # Not a clear cell, add it normally
-                optimized.append(cell)
-                i += 1
-        
-        return optimized
+                ops.extend(cells)
+        return ops
+
+
+    def _is_hidden_row(self, y: int) -> bool:
+        # ANSI rows start at 1: row 0 (Videotex status line) doesn't exist in 80-column mode
+        return y == 0 and self.video is self.video_telematic
+
+
+    def _move_cursor(self, x: int, y: int):
+        if self._cursor != (x, y):
+            self.video.position(x + 1, y)  # Minitel columns are 1-based
+            self._cursor = (x, y)
+
+
+    def _sync_attributes(self, attr: CharacterAttributes):
+        """Send only the attribute changes the Minitel doesn't have yet."""
+        current = self._tx_attr
+        if attr.char_color != current.char_color:
+            self.video.color(attr.char_color.value, None)
+            current.char_color = attr.char_color
+        if attr.background_color != current.background_color:
+            self.video.color(None, attr.background_color.value)
+            current.background_color = attr.background_color
+        if attr.underline != current.underline:
+            self.video.effect(attr.underline, None, None)
+            current.underline = attr.underline
+        if attr.blinking != current.blinking:
+            self.video.effect(None, attr.blinking, None)
+            current.blinking = attr.blinking
+        if attr.inverted != current.inverted:
+            self.video.effect(None, None, attr.inverted)
+            current.inverted = attr.inverted
+
+
+    def _transmit(self, ops):
+        self._cursor = None  # the cursor may have been moved by other traffic
+        for op in ops:
+            if self._is_hidden_row(op.y):
+                continue
+
+            if isinstance(op, ClearLine):
+                # CAN erases with the current attributes
+                self._sync_attributes(CharacterAttributes())
+                self._move_cursor(op.x, op.y)
+                self.video.clear('endline')
+                self._cursor = None
+                continue
+
+            char = op.b_char
+            if DEBUG:
+                myLogger.log(f"Changed Cell at ({op.x},{op.y}): '{op.a_char.char}' -> '{char.char}'")
+            # Position first: some attributes are only applied once the cursor is placed
+            self._move_cursor(op.x, op.y)
+            self._sync_attributes(char.attr)
+            self.send(' ' if char.char == INIT_CHAR else self._to_terminal_char(char.char))
+            # The cursor wraps (or sticks) after the last column: force a reposition
+            self._cursor = (op.x + 1, op.y) if op.x + 1 < self.framebuffer.width else None
+
+
+    def _to_terminal_char(self, char: str) -> str:
+        if self.video is self.video_telematic:
+            return TELEMATIC_LINE_CHARS.get(char, char)
+        return char
+
+
+    def _commit(self, ops):
+        """Mark the transmitted snapshot as displayed (a := b of the snapshot)."""
+        with self.framebuffer.screen_lock:
+            for op in ops:
+                for cell in (op.cells if isinstance(op, ClearLine) else [op]):
+                    self.framebuffer.screen[cell.y][cell.x].a_char = cell.b_char.copy()
 
 
     def draw_buffer(self):
-        # Don't try to draw if not connected
         with self.connection_lock:
             if not self.is_connected:
                 return
-        
-        # find all changes. copy them
-        self.framebuffer.screen_lock.acquire()
-        changed_cells = []
-        for y, row in enumerate(self.framebuffer.screen):
-            for x, cell in enumerate(row):
-                if cell.a_char.char != cell.b_char.char or cell.a_char.attr != cell.b_char.attr:
-                    changed_cells.append(cell.copy())
-        self.framebuffer.screen_lock.release()
 
-        # Optimize: detect sequences that can use clear() instead of individual char writes
-        optimized_cells = self._optimize_clear_sequences(changed_cells)
+        changes, blank_from = self._collect_changes()
+        ops = self._plan_operations(changes, blank_from)
+        self._transmit(ops)
+        self._commit(ops)
 
-        current_row = -1
-        current_col = -1
-        last_color = MINITEL_COLOR.WHITE
-        last_background_color = MINITEL_COLOR.BLACK
-        n = 0
-        is_blinking = False
-        is_underline = False
-        is_inverted = False
-
-        for item in optimized_cells:
-            if isinstance(item, dict) and item.get('type') == 'clear':
-                # Handle clear operation
-                y = item['y']
-                x = item['x']
-                scope = item['scope']
-                
-                # Position cursor at the start of the clear
-                self.video.position(x+1, y)
-                current_row = y
-                current_col = -1  # Reset column tracking after clear
-                
-                # Perform the clear operation
-                self.video.clear(scope)
-                
-                if DEBUG:
-                    myLogger.log(f"Clear operation: scope={scope} at ({x},{y}), saved {item['saved']} chars")
-                
-                n += item['count']
-                continue
-            
-            # Handle normal cell drawing (item is a Cell)
-            cell = cast(Cell, item)
-            if DEBUG:
-                myLogger.log(f"Changed Cell at ({cell.x},{cell.y}): a_char='{cell.a_char.char}' (0x{cell.a_char.char.encode().hex()}) b_char='{cell.b_char.char}' (0x{cell.b_char.char.encode().hex()})")
-            y  = cell.y
-            x  = cell.x
-
-            # Position Cursor - first if needed (for color to work properly)
-            if current_row != y or current_col != x:
-                # x is 1-based
-                # y line 0 is status bar, but valid
-                self.video.position(x+1, y)
-                current_row = y
-                current_col = x
-
-            # color, fg bg
-            if cell.b_char.attr.char_color != last_color:
-                last_color = cell.b_char.attr.char_color
-                #self.send([ESC, 0x40 + cell.b_char.attr.char_color.value])
-                self.video.color(cell.b_char.attr.char_color.value, None)
-            if cell.b_char.attr.background_color != last_background_color:
-                last_background_color = cell.b_char.attr.background_color
-                #self.send([ESC, 0x50 + cell.b_char.attr.background_color.value])
-                self.video.color(None, cell.b_char.attr.background_color.value)
-
-            # underline
-            if cell.b_char.attr.underline != is_underline:
-                if cell.b_char.attr.underline:
-                    self.video.effect(True, None, None)
-                    is_underline = True
-                else:
-                    self.video.effect(False, None, None)
-                    is_underline = False
-
-            # blinking
-            if cell.b_char.attr.blinking != is_blinking:
-                if cell.b_char.attr.blinking:
-                    self.video.effect(None, True, None)
-                    is_blinking = True
-                else:
-                    self.video.effect(None, False, None)
-                    is_blinking = False
-
-            # inverted
-            if cell.b_char.attr.inverted != is_inverted:
-                if cell.b_char.attr.inverted:
-                    self.video.effect(None, None, True)
-                    is_inverted = True
-                else:
-                    self.video.effect(None, None, False)
-                    is_inverted = False
-
-            # send to minitel
-            # If the new char is INIT_CHAR, it is basically deleted
-            # Change it to a whitespace instead for display purposes
-            if cell.b_char.char == INIT_CHAR:
-                self.send(' ')
-            else:
-                self.send(cell.b_char.char)
-            current_col += 1  # Update our tracking of current column
-            n += 1
-
-        # NOTE: update the screen, indicate what we have written
-        self.framebuffer.screen_lock.acquire()
-        for item in optimized_cells:
-            if isinstance(item, dict) and item.get('type') == 'clear':
-                # Update all cells affected by the clear operation
-                for cell in item['cells']:
-                    y = cell.y
-                    x = cell.x
-                    self.framebuffer.screen[y][x].a_char.char = cell.b_char.char
-                    self.framebuffer.screen[y][x].a_char.attr.char_color = cell.b_char.attr.char_color
-                    self.framebuffer.screen[y][x].a_char.attr.background_color = cell.b_char.attr.background_color
-                    self.framebuffer.screen[y][x].a_char.attr.underline = cell.b_char.attr.underline
-                    self.framebuffer.screen[y][x].a_char.attr.blinking = cell.b_char.attr.blinking
-                    self.framebuffer.screen[y][x].a_char.attr.inverted = cell.b_char.attr.inverted
-                continue
-            
-            # Update single cell
-            cell = cast(Cell, item)
-            y = cell.y
-            x = cell.x
-            self.framebuffer.screen[y][x].a_char.char = cell.b_char.char
-            self.framebuffer.screen[y][x].a_char.attr.char_color = cell.b_char.attr.char_color
-            self.framebuffer.screen[y][x].a_char.attr.background_color = cell.b_char.attr.background_color
-            self.framebuffer.screen[y][x].a_char.attr.underline = cell.b_char.attr.underline
-            self.framebuffer.screen[y][x].a_char.attr.blinking = cell.b_char.attr.blinking
-            self.framebuffer.screen[y][x].a_char.attr.inverted = cell.b_char.attr.inverted
-        self.framebuffer.screen_lock.release()
-
-        if DEBUG and n > 0:
-            myLogger.log(f"Redrew {n} chars")
+        if DEBUG and changes:
+            myLogger.log(f"Redrew {len(changes)} chars")
 
 
     def close(self):
@@ -510,7 +445,7 @@ class Minitel(Terminal):
 
         # Converts any input to a Sequence object
         if not isinstance(content, Sequence):
-            content = Sequence(content)
+            content = Sequence(content, SEQUENCE_STANDARDS[self.mode])
 
         if MODE_DIRECT:
             # write the characters one by one directly to the minitel
@@ -686,6 +621,7 @@ class Minitel(Terminal):
         self.video.echo(False)
         self.video.clear()
         self.video.cursor(False)
+        self._reset_tx_state()
         self.cursor_x = 0
         self.cursor_y = 1
 
@@ -706,6 +642,7 @@ class Minitel(Terminal):
             self.video = self.video_telematic
             self.video.echo(False)
             self.video.cursor(False)
+            self._reset_tx_state()
         return True
 
 
@@ -1102,7 +1039,7 @@ F
         self.send([US, 0x41, 0x41])
 
         # Selects the freshly modified character set (G’0 or G’1)
-        if charset == 'GO':
+        if charset == 'G0':
             self.send([ESC, 0x28, 0x20, 0x42])
         else:
             self.send([ESC, 0x29, 0x20, 0x43])
