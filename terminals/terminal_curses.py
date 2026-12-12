@@ -9,6 +9,7 @@ from terminals.minitel_model import MinitelVideoMode
 from framebuffer import FrameBuffer, MINITEL_COLOR, INIT_CHAR
 from terminals.terminal import Terminal
 from components.sequence import Sequence
+from constants.keys import normalize_key
 
 
 class TerminalCurses(Terminal):
@@ -55,8 +56,7 @@ class TerminalCurses(Terminal):
                 return None
             
             # Convert single key to Sequence
-            key_sequence = Sequence(key)
-            return key_sequence
+            return normalize_key(Sequence(key))
         else:
             return None
     

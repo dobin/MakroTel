@@ -47,7 +47,7 @@ if PROG_MODE == "minitel":
     KEY_DOWN = DOWN 
     KEY_LEFT = LEFT
     KEY_RIGHT = RIGHT
-    KEY_ENTER = RETURN  # Minitel uses RETURN for the main enter key
+    KEY_ENTER = 10  # Canonical enter; ENTER (0x0D) and ENVOI are translated to it
     KEY_BACKSPACE = BS
     KEY_CORRECTION = CORRECTION
 
@@ -77,6 +77,9 @@ if PROG_MODE == "minitel":
     CTRL_ASCII_7 = [ ESC, FUNC_PRE, 0x6C ]
     CTRL_ASCII_8 = [ ESC, FUNC_PRE, 0x6E ]
 
+    # Raw terminal key -> canonical key (applied by the terminal on input)
+    KEY_ALIASES = [(ENTER, KEY_ENTER), (SEND, KEY_ENTER)]
+
 
     #CTRL_1 = [ ESC, 0x4f, 0x4d]        # envoyer (send)
     #CTRL_2 = [ ESC, 0x4f, 0x52]        # retourner (return)
@@ -96,7 +99,7 @@ else:
     KEY_DOWN = curses.KEY_DOWN
     KEY_LEFT = curses.KEY_LEFT
     KEY_RIGHT = curses.KEY_RIGHT
-    KEY_ENTER = 10  # ASCII code for Enter
+    KEY_ENTER = 10  # Canonical enter; 13 is translated to it
     KEY_BACKSPACE = curses.KEY_BACKSPACE
     KEY_CORRECTION = curses.KEY_BACKSPACE
 
@@ -127,9 +130,24 @@ else:
     CTRL_ASCII_7 = ''
     CTRL_ASCII_8 = ''
 
+    # Raw terminal key -> canonical key (applied by the terminal on input)
+    KEY_ALIASES = [(13, KEY_ENTER), (curses.KEY_ENTER, KEY_ENTER)]
+
 
 # Export all unified key constants
 __all__ = [
     'KEY_UP', 'KEY_DOWN', 'KEY_LEFT', 'KEY_RIGHT',
     'KEY_ENTER', 'KEY_BACKSPACE', 'KEY_CORRECTION',
+    'KEY_ALIASES', 'normalize_key',
 ]
+
+
+def normalize_key(keys):
+    """Translate a raw terminal key Sequence into its canonical key."""
+    from components.sequence import Sequence
+    if keys is None:
+        return None
+    for raw, canonical in KEY_ALIASES:
+        if keys.egale(raw):
+            return Sequence(canonical)
+    return keys

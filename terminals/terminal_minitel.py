@@ -13,7 +13,7 @@ import time
 
 from dataclasses import dataclass
 from framebuffer import FrameBuffer, INIT_CHAR, Cell, BufferCharacter, CharacterAttributes
-from constants.keys import MINITEL_COLOR
+from constants.keys import MINITEL_COLOR, normalize_key
 from mylogger import myLogger
 from terminals.terminal import Terminal
 from typing import cast
@@ -198,7 +198,7 @@ class Minitel(Terminal):
         try:
             sequence = self.receive_sequence(blocking=False)
             myLogger.log(f"Terminal: Input Key: {sequence}")
-            return sequence
+            return normalize_key(sequence)
         except:
             return None
 
