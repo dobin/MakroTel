@@ -128,10 +128,11 @@ class PageEzinesArticles(Page):
     
     def KeyPressed(self, keys: Sequence):
         """Handle key presses"""
-        # Handle number/letter selection keys
+        # Only one article per page, shown with key "1". Letters must not be
+        # swallowed here, otherwise 'b' (back) and 'r' (refresh) never work.
         if keys.length() == 1:
             rel_id = parse_selection_key(keys.valeurs[0])
-            if rel_id is not None:
+            if rel_id == 1:
                 self._select_article(rel_id)
                 return
         
@@ -164,8 +165,12 @@ class PageEzinesArticles(Page):
         if article is None:
             return
         try:
-            with open(article.txt_path, 'r', encoding='utf-8') as f:
-                content = f.read()
+            with open(article.txt_path, 'rb') as f:
+                raw = f.read()
+            try:
+                content = raw.decode('utf-8')
+            except UnicodeDecodeError:
+                content = raw.decode('cp437', errors='replace')
         except Exception as e:
             myLogger.log(f"Error reading article {article.txt_path}: {str(e)}")
             return

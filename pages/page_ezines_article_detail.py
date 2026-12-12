@@ -92,8 +92,12 @@ class PageEzinesArticleDetail(Page):
             return
         
         try:
-            with open(self.txt_path, 'r', encoding='utf-8') as f:
-                content = f.read()
+            with open(self.txt_path, 'rb') as f:
+                raw = f.read()
+            try:
+                content = raw.decode('utf-8')
+            except UnicodeDecodeError:
+                content = raw.decode('cp437', errors='replace')
             
             pageReadInput = {
                 "id": self.article_id,
